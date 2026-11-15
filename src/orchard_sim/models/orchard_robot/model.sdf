@@ -34,6 +34,28 @@
           <diffuse>0.15 0.55 0.2 1</diffuse>
         </material>
       </visual>
+
+      <sensor name="orchard_lidar" type="gpu_lidar">
+        <pose>0 0 0.15 0 0 0</pose>
+        <always_on>true</always_on>
+        <update_rate>10</update_rate>
+        <topic>/model/orchard_robot/scan</topic>
+        <lidar>
+          <scan>
+            <horizontal>
+              <samples>720</samples>
+              <resolution>1</resolution>
+              <min_angle>-3.141592653589793</min_angle>
+              <max_angle>3.141592653589793</max_angle>
+            </horizontal>
+          </scan>
+          <range>
+            <min>0.12</min>
+            <max>12.0</max>
+            <resolution>0.01</resolution>
+          </range>
+        </lidar>
+      </sensor>
     </link>
     <link name="left_wheel">
       <pose>0 0.25 0.12 1.57079632679 0 0</pose>

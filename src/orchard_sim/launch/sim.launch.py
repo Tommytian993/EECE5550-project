@@ -38,7 +38,7 @@ def generate_launch_description():
             on_exit=Shutdown(reason='Gazebo exited'),
         ),
         ExecuteProcess(
-            cmd=['gz', 'sim', '-s', '-r', world],
+            cmd=['gz', 'sim', '-s', '-r', '--headless-rendering', world],
             condition=UnlessCondition(gui), output='screen',
             on_exit=Shutdown(reason='Gazebo exited'),
         ),
@@ -56,6 +56,15 @@ def generate_launch_description():
             arguments=[
                 '--frame-id', 'base_footprint', '--child-frame-id', 'base_link',
                 '--z', '0.25',
+            ],
+            parameters=[{'use_sim_time': True}],
+        ),
+        Node(
+            package='tf2_ros', executable='static_transform_publisher',
+            name='laser_frame_tf', output='screen',
+            arguments=[
+                '--frame-id', 'base_link', '--child-frame-id', 'laser_frame',
+                '--z', '0.15',
             ],
             parameters=[{'use_sim_time': True}],
         ),

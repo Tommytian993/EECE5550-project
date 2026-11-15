@@ -22,3 +22,13 @@
   ros_type_name: tf2_msgs/msg/TFMessage
   gz_type_name: gz.msgs.Pose_V
   direction: GZ_TO_ROS
+
+# 将 Gazebo 的扫描单向送到 ROS。传感器 QoS 以低延迟接收新数据。
+# ROS 消息使用 laser_frame，必须与 launch 发布的静态 TF 子坐标系一致。
+- ros_topic_name: /scan
+  gz_topic_name: /model/orchard_robot/scan
+  ros_type_name: sensor_msgs/msg/LaserScan
+  gz_type_name: gz.msgs.LaserScan
+  direction: GZ_TO_ROS
+  qos_profile: SENSOR_DATA
+  frame_id: laser_frame
