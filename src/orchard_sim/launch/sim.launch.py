@@ -17,9 +17,13 @@ def generate_launch_description():
     share = Path(get_package_share_directory('orchard_sim'))
     world = str(share / 'worlds' / 'empty_orchard.sdf')
     gui = LaunchConfiguration('gui')
+    rviz = LaunchConfiguration('rviz')
 
     return LaunchDescription([
         DeclareLaunchArgument('gui', default_value='true'),
+        DeclareLaunchArgument(
+            'rviz', default_value='false', description='Show lidar and TF in RViz',
+        ),
         DeclareLaunchArgument(
             'gz_partition', default_value='orchard_' + uuid4().hex[:8],
             description='Gazebo transport partition for this simulation',
@@ -66,6 +70,13 @@ def generate_launch_description():
                 '--frame-id', 'base_link', '--child-frame-id', 'laser_frame',
                 '--z', '0.15',
             ],
+            parameters=[{'use_sim_time': True}],
+        ),
+        # RViz 使用 Gazebo 的仿真时间，按扫描时间戳查询雷达的 TF。
+        Node(
+            package='rviz2', executable='rviz2',
+            condition=IfCondition(rviz), output='screen',
+            arguments=['-d', str(share / 'config' / 'orchard.rviz')],
             parameters=[{'use_sim_time': True}],
         ),
     ])
