@@ -3,7 +3,7 @@ project(orchard_sim)
 
 find_package(ament_cmake REQUIRED)
 
-install(DIRECTORY launch config models worlds
+install(DIRECTORY launch config models worlds maps
   DESTINATION share/${PROJECT_NAME}
 )
 
