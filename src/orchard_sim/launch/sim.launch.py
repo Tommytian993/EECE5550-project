@@ -18,9 +18,13 @@ def generate_launch_description():
     world = str(share / 'worlds' / 'empty_orchard.sdf')
     gui = LaunchConfiguration('gui')
     rviz = LaunchConfiguration('rviz')
+    rviz_config = LaunchConfiguration('rviz_config')
 
     return LaunchDescription([
         DeclareLaunchArgument('gui', default_value='true'),
+        DeclareLaunchArgument(
+            'rviz_config', default_value=str(share / 'config' / 'orchard.rviz'),
+        ),
         DeclareLaunchArgument(
             'rviz', default_value='false', description='Show lidar and TF in RViz',
         ),
@@ -76,7 +80,7 @@ def generate_launch_description():
         Node(
             package='rviz2', executable='rviz2',
             condition=IfCondition(rviz), output='screen',
-            arguments=['-d', str(share / 'config' / 'orchard.rviz')],
+            arguments=['-d', rviz_config],
             parameters=[{'use_sim_time': True}],
         ),
     ])
