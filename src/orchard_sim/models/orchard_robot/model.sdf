@@ -41,6 +41,7 @@
         <update_rate>10</update_rate>
         <topic>/model/orchard_robot/scan</topic>
         <lidar>
+          <visibility_mask>1</visibility_mask>
           <scan>
             <horizontal>
               <samples>720</samples>

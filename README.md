@@ -44,3 +44,34 @@ From the workspace root:
 colcon test --packages-select orchard_basics
 colcon test-result --verbose
 ```
+
+## Orchard navigation
+
+Install Nav2 once:
+
+```bash
+sudo apt-get install ros-lyrical-navigation2 ros-lyrical-nav2-bringup
+```
+
+Build and launch:
+
+```bash
+cd ~/orchard_ws
+source /opt/ros/lyrical/setup.bash
+colcon build --packages-select orchard_sim --symlink-install
+source install/setup.bash
+env -u GTK_PATH ros2 launch orchard_sim navigation.launch.py
+```
+
+In RViz, use **Nav2 Goal** to select a free position and drag its heading.
+The initial pose assumes a fresh simulation at `(0, 0, 0)`.
+Use **2D Pose Estimate** to correct it if needed. Stop other simulation or
+localization launches before starting this one.
+
+Headless mode: `ros2 launch orchard_sim navigation.launch.py gui:=false rviz:=false`.
+
+Navigation uses `orchard_navigation.yaml`, derived from the six SDF tree
+collisions in world coordinates. Regenerate it when the scene changes.
+The original SLAM map remains available as `orchard.yaml`.
+The 2D lidar excludes the ground visual using SDF visibility masks to prevent
+small chassis pitch from creating floor obstacles in the planar costmap.

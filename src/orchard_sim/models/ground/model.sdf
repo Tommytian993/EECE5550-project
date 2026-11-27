@@ -13,6 +13,7 @@
       </collision>
 
       <visual name="visual">
+        <visibility_flags>2</visibility_flags>
         <geometry>
           <plane>
             <normal>0 0 1</normal>

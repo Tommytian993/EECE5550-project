@@ -51,13 +51,16 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('gui', default_value='true'),
         DeclareLaunchArgument('rviz', default_value='true'),
+        DeclareLaunchArgument(
+            'rviz_config', default_value=str(share / 'config' / 'mapping.rviz'),
+        ),
         DeclareLaunchArgument('map', default_value=str(share / 'maps' / 'orchard.yaml')),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(str(share / 'launch' / 'sim.launch.py')),
             launch_arguments={
                 'gui': LaunchConfiguration('gui'),
                 'rviz': LaunchConfiguration('rviz'),
-                'rviz_config': str(share / 'config' / 'mapping.rviz'),
+                'rviz_config': LaunchConfiguration('rviz_config'),
             }.items(),
         ),
         *handlers,
