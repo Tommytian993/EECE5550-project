@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Visit orchard waypoints in a selected order using Nav2."""
 
+from datetime import datetime, timezone
 from itertools import chain, combinations, pairwise, permutations
+import json
 from math import cos, hypot, inf, isfinite, sin
 from pathlib import Path
 from time import monotonic, sleep
@@ -12,9 +14,11 @@ from geometry_msgs.msg import PoseStamped
 from lifecycle_msgs.msg import State
 from lifecycle_msgs.srv import GetState
 from nav2_msgs.action import ComputePathToPose, NavigateToPose
+from nav_msgs.msg import Odometry
 import rclpy
 from rclpy.action import ActionClient
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from rclpy.signals import SignalHandlerOptions
 import yaml
 
@@ -124,6 +128,44 @@ def path_length(path):
     )
 
 
+class PatrolOdometry:
+    """Accumulate planar travel and elapsed simulation time from odometry."""
+
+    def __init__(self):
+        self.start = None
+        self.last = None
+        self.distance = 0.0
+        self.samples = 0
+        self.clock_reset = False
+
+    def update(self, message):
+        position = message.pose.pose.position
+        stamp = message.header.stamp.sec * 1_000_000_000 + message.header.stamp.nanosec
+        current = (stamp, position.x, position.y)
+        if self.last is not None:
+            prev_stamp, prev_x, prev_y = self.last
+            if stamp == prev_stamp:
+                return
+            if stamp < prev_stamp:
+                self.clock_reset = True
+            else:
+                self.distance += hypot(position.x - prev_x, position.y - prev_y)
+        else:
+            self.start = current
+        self.last = current
+        self.samples += 1
+
+    def summary(self):
+        valid = self.samples >= 2 and not self.clock_reset
+        return {
+            'start_odom_xy_m': list(self.start[1:]),
+            'actual_distance_m': self.distance if valid else None,
+            'execution_sim_s': (self.last[0] - self.start[0]) / 1e9 if valid else None,
+            'odom_samples': self.samples,
+            'odom_clock_reset': self.clock_reset,
+        }
+
+
 class Patrol(Node):
     """Submit the next goal only after the current one succeeds."""
 
@@ -134,6 +176,8 @@ class Patrol(Node):
         self.declare_parameter('goal_timeout_sec', 90.0)
         self.declare_parameter('route_strategy', 'fixed')
         self.declare_parameter('plan_only', False)
+        default_results = Path.home() / '.ros/orchard_patrol/results.jsonl'
+        self.declare_parameter('results_file', str(default_results))
         self.navigator = ActionClient(self, NavigateToPose, '/navigate_to_pose')
         self.navigator_state = self.create_client(GetState, '/bt_navigator/get_state')
 
@@ -258,7 +302,10 @@ class Patrol(Node):
         self.get_logger().info('Waiting for Nav2 to become active')
         self.wait_for_nav2()
 
+        planned_distance = None
+        planning_wall_s = 0.0
         if strategy == 'optimized':
+            planning_started = monotonic()
             distances = self.measure_paths(points)
             baseline = list(range(len(points)))
             baseline_length = route_length(baseline, distances)
@@ -266,21 +313,76 @@ class Patrol(Node):
             baseline_label = f'{baseline_length:.3f} m' if isfinite(baseline_length) else 'unreachable'
             self.get_logger().info(f'Row baseline: {baseline_label}; optimized: {length:.3f} m')
             points = [points[index] for index in route]
+            planned_distance = length
+            planning_wall_s = monotonic() - planning_started
 
         names = ' -> '.join(point['name'] for point in points)
         self.get_logger().info(f'Route ({strategy}): {names}')
         if plan_only:
             return
 
-        for index, point in enumerate(points, start=1):
-            label = f"[{index}/{len(points)}] {point['name']} ({point['row']})"
-            self.get_logger().info(f"{label}: going to ({point['x']}, {point['y']})")
-            try:
-                self.visit(point, timeout)
-            except RuntimeError as error:
-                raise RuntimeError(f'{label}: {error}') from error
-            self.get_logger().info(f'{label}: SUCCEEDED')
+        self.execute_route(points, timeout, {
+            'strategy': strategy,
+            'route': [point['name'] for point in points],
+            'waypoints_file': self.get_parameter('waypoints_file').value,
+            'planned_distance_m': planned_distance,
+            'planning_wall_s': planning_wall_s,
+        })
+
+    def execute_route(self, points, timeout, record):
+        results_file = Path(self.get_parameter('results_file').value).expanduser()
+        results_file.parent.mkdir(parents=True, exist_ok=True)
+        odometry = PatrolOdometry()
+        subscription = self.create_subscription(
+            Odometry, '/odom', odometry.update, qos_profile_sensor_data,
+        )
+        try:
+            with results_file.open('a', encoding='utf-8') as output:
+                deadline = monotonic() + 5.0
+                while odometry.start is None and monotonic() < deadline:
+                    rclpy.spin_once(self, timeout_sec=0.2)
+                if odometry.start is None:
+                    raise RuntimeError('No odometry received before starting the patrol')
+                self.drive_and_record(points, timeout, record, odometry, output)
+        finally:
+            self.destroy_subscription(subscription)
         self.get_logger().info(f'Patrol complete: {len(points)} waypoints reached')
+
+    def drive_and_record(self, points, timeout, record, odometry, output):
+        record['started_at'] = datetime.now(timezone.utc).isoformat()
+        start = monotonic()
+        completed = []
+        status = 'interrupted'
+        active = None
+        try:
+            for index, point in enumerate(points, start=1):
+                active = point['name']
+                label = f"[{index}/{len(points)}] {active} ({point['row']})"
+                self.get_logger().info(f"{label}: going to ({point['x']}, {point['y']})")
+                try:
+                    self.visit(point, timeout)
+                except RuntimeError as error:
+                    raise RuntimeError(f'{label}: {error}') from error
+                completed.append(active)
+                self.get_logger().info(f'{label}: SUCCEEDED')
+            active = None
+            status = 'succeeded'
+        except Exception as error:
+            status = 'failed'
+            record['error'] = str(error)
+            raise
+        finally:
+            record.update(
+                odometry.summary(),
+                status=status,
+                completed_waypoints=completed,
+                completed_count=len(completed),
+                total_waypoints=len(points),
+                unfinished_waypoint=active,
+                execution_wall_s=monotonic() - start,
+            )
+            output.write(json.dumps(record, ensure_ascii=False, allow_nan=False) + '\n')
+            self.get_logger().info(f'Patrol metrics saved to {output.name}')
 
 
 def main():

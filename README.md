@@ -117,3 +117,10 @@ The optimizer compares nearest neighbor and row order, then tries reversing
 segments with 2-opt. It checks every leg in its travel direction and
 finishes at the last waypoint. Add `-p plan_only:=true` to print the route
 and distances without moving the robot.
+
+Each driven run appends one record to `~/.ros/orchard_patrol/results.jsonl`.
+The record contains the strategy, route, completed points, outcome, distance
+from `/odom`, and elapsed simulation and wall time. Execution timing starts
+with the first goal. Route selection time for the optimized strategy is saved
+separately. Use `-p results_file:=/path/to/results.jsonl` to select a file.
+For a comparison, start each strategy from the same simulated pose.
