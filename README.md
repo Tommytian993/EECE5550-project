@@ -96,3 +96,13 @@ ros2 run orchard_sim patrol --ros-args -p route_strategy:=row
 Rows run in the order they first appear in the YAML file. The first row with
 multiple points runs from low to high map `x`, and later rows alternate.
 A row with a single point keeps the next row's direction unchanged.
+
+To measure planned path lengths, keep the robot stationary with Nav2 running:
+
+```bash
+ros2 run orchard_sim patrol --ros-args -p plan_only:=true
+```
+
+The command prints distances from the robot to each point and between every
+ordered pair of points. Distances are in meters along the Nav2 path. Routes
+that the planner cannot reach are labeled `unreachable`.

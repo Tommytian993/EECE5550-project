@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Visit orchard waypoints in a selected order using Nav2."""
 
-from math import cos, isfinite, sin
+from itertools import chain, pairwise, permutations
+from math import cos, hypot, isfinite, sin
 from pathlib import Path
 from time import monotonic, sleep
 
 from action_msgs.msg import GoalStatus
 from ament_index_python.packages import get_package_share_directory
+from geometry_msgs.msg import PoseStamped
 from lifecycle_msgs.msg import State
 from lifecycle_msgs.srv import GetState
-from nav2_msgs.action import NavigateToPose
+from nav2_msgs.action import ComputePathToPose, NavigateToPose
 import rclpy
 from rclpy.action import ActionClient
 from rclpy.node import Node
@@ -58,6 +60,26 @@ def order_waypoints(points, strategy):
     return ordered
 
 
+def waypoint_pose(point):
+    """Convert a map waypoint to a ROS pose."""
+    pose = PoseStamped()
+    pose.header.frame_id = 'map'
+    pose.pose.position.x = float(point['x'])
+    pose.pose.position.y = float(point['y'])
+    pose.pose.orientation.z = sin(point['yaw'] / 2)
+    pose.pose.orientation.w = cos(point['yaw'] / 2)
+    return pose
+
+
+def path_length(path):
+    """Sum the lengths between successive positions along a planar path."""
+    positions = (pose.pose.position for pose in path.poses)
+    return sum(
+        hypot(end.x - start.x, end.y - start.y)
+        for start, end in pairwise(positions)
+    )
+
+
 class Patrol(Node):
     """Submit the next goal only after the current one succeeds."""
 
@@ -67,6 +89,7 @@ class Patrol(Node):
         self.declare_parameter('waypoints_file', str(default_file))
         self.declare_parameter('goal_timeout_sec', 90.0)
         self.declare_parameter('route_strategy', 'fixed')
+        self.declare_parameter('plan_only', False)
         self.navigator = ActionClient(self, NavigateToPose, '/navigate_to_pose')
         self.navigator_state = self.create_client(GetState, '/bt_navigator/get_state')
 
@@ -92,12 +115,7 @@ class Patrol(Node):
 
     def visit(self, point, timeout):
         goal = NavigateToPose.Goal()
-        # 时间戳保持为零，Nav2 使用最新的 TF。仅需将二维朝向转换成四元数。
-        goal.pose.header.frame_id = 'map'
-        goal.pose.pose.position.x = float(point['x'])
-        goal.pose.pose.position.y = float(point['y'])
-        goal.pose.pose.orientation.z = sin(point['yaw'] / 2)
-        goal.pose.pose.orientation.w = cos(point['yaw'] / 2)
+        goal.pose = waypoint_pose(point)
 
         request = self.navigator.send_goal_async(goal)
         rclpy.spin_until_future_complete(self, request)
@@ -122,8 +140,69 @@ class Patrol(Node):
                 f'{response.result.error_msg}'
             )
 
+    def measure_paths(self, points):
+        """Query directed paths without sending any motion goals."""
+        planner = ActionClient(self, ComputePathToPose, '/compute_path_to_pose')
+        try:
+            if not planner.wait_for_server(timeout_sec=10.0):
+                raise RuntimeError('Nav2 planning action is unavailable')
+
+            legs = chain(((None, point) for point in points), permutations(points, 2))
+            measured = skipped = 0
+            for start, end in legs:
+                start_name = 'robot_start' if start is None else start['name']
+                label = f"{start_name} -> {end['name']}"
+                if self.measure_leg(planner, start, end, label):
+                    measured += 1
+                else:
+                    skipped += 1
+            self.get_logger().info(
+                f'Path measurement complete: {measured} measured, {skipped} unreachable'
+            )
+        finally:
+            planner.destroy()
+
+    def measure_leg(self, planner, start, end, label):
+        goal = ComputePathToPose.Goal()
+        goal.goal = waypoint_pose(end)
+        if start is not None:
+            goal.start = waypoint_pose(start)
+            goal.use_start = True
+
+        request = planner.send_goal_async(goal)
+        rclpy.spin_until_future_complete(self, request, timeout_sec=10.0)
+        if not request.done() or not request.result().accepted:
+            raise RuntimeError(f'{label}: Nav2 did not accept the path request')
+
+        handle = request.result()
+        result = handle.get_result_async()
+        rclpy.spin_until_future_complete(self, result, timeout_sec=10.0)
+        if not result.done():
+            self.cancel_goal(handle)
+            raise RuntimeError(f'{label}: path planning timed out')
+
+        response = result.result()
+        plan = response.result
+        if response.status == GoalStatus.STATUS_SUCCEEDED and plan.path.poses:
+            self.get_logger().info(f'{label}: {path_length(plan.path):.3f} m')
+            return True
+
+        if plan.error_code in (
+            plan.START_OUTSIDE_MAP, plan.GOAL_OUTSIDE_MAP,
+            plan.START_OCCUPIED, plan.GOAL_OCCUPIED, plan.NO_VALID_PATH,
+        ):
+            self.get_logger().warning(f'{label}: unreachable ({plan.error_msg})')
+            return False
+        raise RuntimeError(f'{label}: planning error {plan.error_code}: {plan.error_msg}')
+
     def run(self):
         points = load_waypoints(self.get_parameter('waypoints_file').value)
+        if self.get_parameter('plan_only').value:
+            self.get_logger().info('Waiting for Nav2 to become active')
+            self.wait_for_nav2()
+            self.measure_paths(points)
+            return
+
         strategy = self.get_parameter('route_strategy').value
         points = order_waypoints(points, strategy)
         timeout = self.get_parameter('goal_timeout_sec').value
