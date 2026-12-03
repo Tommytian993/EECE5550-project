@@ -34,6 +34,7 @@ def generate_launch_description():
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(str(share / 'launch' / 'localization.launch.py')),
             launch_arguments={
+                'manage_localization': 'false',
                 'gui': LaunchConfiguration('gui'),
                 'rviz': LaunchConfiguration('rviz'),
                 'map': LaunchConfiguration('map'),
@@ -46,7 +47,7 @@ def generate_launch_description():
             name='lifecycle_manager_navigation', output='screen',
             parameters=[{
                 'use_sim_time': True, 'autostart': True,
-                'node_names': [name for _, name in servers],
+                'node_names': ['map_server', 'amcl', *[name for _, name in servers]],
                 'bond_timeout': 10.0,
             }],
         ),
