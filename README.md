@@ -106,3 +106,14 @@ ros2 run orchard_sim patrol --ros-args -p plan_only:=true
 The command prints distances from the robot to each point and between every
 ordered pair of points. Distances are in meters along the Nav2 path. Routes
 that the planner cannot reach are labeled `unreachable`.
+
+To choose an order by Nav2 path distance and run it:
+
+```bash
+ros2 run orchard_sim patrol --ros-args -p route_strategy:=optimized
+```
+
+The optimizer compares nearest neighbor and row order, then tries reversing
+segments with 2-opt. It checks every leg in its travel direction and
+finishes at the last waypoint. Add `-p plan_only:=true` to print the route
+and distances without moving the robot.

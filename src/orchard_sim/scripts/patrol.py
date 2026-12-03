@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Visit orchard waypoints in a selected order using Nav2."""
 
-from itertools import chain, pairwise, permutations
-from math import cos, hypot, isfinite, sin
+from itertools import chain, combinations, pairwise, permutations
+from math import cos, hypot, inf, isfinite, sin
 from pathlib import Path
 from time import monotonic, sleep
 
@@ -45,7 +45,7 @@ def order_waypoints(points, strategy):
     if strategy == 'fixed':
         return points
     if strategy != 'row':
-        raise ValueError("route_strategy must be 'fixed' or 'row'")
+        raise ValueError("route_strategy must be 'fixed', 'row', or 'optimized'")
 
     rows = {}
     for point in points:
@@ -58,6 +58,50 @@ def order_waypoints(points, strategy):
         if len(row_points) > 1:
             reverse = not reverse
     return ordered
+
+
+def route_length(route, distances):
+    """Sum directed costs from the start through the final waypoint."""
+    return sum(distances.get(leg, inf) for leg in pairwise((None, *route)))
+
+
+def nearest_neighbor(baseline, distances):
+    """Choose the shortest reachable next leg, breaking ties by row order."""
+    remaining = list(baseline)
+    route = []
+    current = None
+    while remaining:
+        next_point = min(remaining, key=lambda point: distances.get((current, point), inf))
+        if not isfinite(distances.get((current, next_point), inf)):
+            return None
+        route.append(next_point)
+        remaining.remove(next_point)
+        current = next_point
+    return route
+
+
+def optimize_route(baseline, distances):
+    """Improve an open route by reversing waypoint segments."""
+    nearest = nearest_neighbor(baseline, distances)
+    best = baseline
+    length = route_length(baseline, distances)
+    if nearest is not None and route_length(nearest, distances) < length:
+        best = nearest
+        length = route_length(best, distances)
+    if not isfinite(length):
+        raise RuntimeError('No complete route found by nearest neighbor or row order')
+
+    while True:
+        improved = best
+        improved_length = length
+        for first, last in combinations(range(len(best)), 2):
+            candidate = best[:first] + best[first:last + 1][::-1] + best[last + 1:]
+            candidate_length = route_length(candidate, distances)
+            if candidate_length < improved_length - 1e-9:
+                improved, improved_length = candidate, candidate_length
+        if improved is best:
+            return best, length
+        best, length = improved, improved_length
 
 
 def waypoint_pose(point):
@@ -147,18 +191,20 @@ class Patrol(Node):
             if not planner.wait_for_server(timeout_sec=10.0):
                 raise RuntimeError('Nav2 planning action is unavailable')
 
-            legs = chain(((None, point) for point in points), permutations(points, 2))
-            measured = skipped = 0
+            indices = range(len(points))
+            legs = chain(((None, end) for end in indices), permutations(indices, 2))
+            distances = {}
             for start, end in legs:
-                start_name = 'robot_start' if start is None else start['name']
-                label = f"{start_name} -> {end['name']}"
-                if self.measure_leg(planner, start, end, label):
-                    measured += 1
-                else:
-                    skipped += 1
+                start_point = None if start is None else points[start]
+                start_name = 'robot_start' if start_point is None else start_point['name']
+                label = f"{start_name} -> {points[end]['name']}"
+                distances[start, end] = self.measure_leg(planner, start_point, points[end], label)
+            measured = sum(isfinite(length) for length in distances.values())
             self.get_logger().info(
-                f'Path measurement complete: {measured} measured, {skipped} unreachable'
+                f'Path measurement complete: {measured} measured, '
+                f'{len(distances) - measured} unreachable'
             )
+            return distances
         finally:
             planner.destroy()
 
@@ -184,34 +230,47 @@ class Patrol(Node):
         response = result.result()
         plan = response.result
         if response.status == GoalStatus.STATUS_SUCCEEDED and plan.path.poses:
-            self.get_logger().info(f'{label}: {path_length(plan.path):.3f} m')
-            return True
+            length = path_length(plan.path)
+            self.get_logger().info(f'{label}: {length:.3f} m')
+            return length
 
         if plan.error_code in (
             plan.START_OUTSIDE_MAP, plan.GOAL_OUTSIDE_MAP,
             plan.START_OCCUPIED, plan.GOAL_OCCUPIED, plan.NO_VALID_PATH,
         ):
             self.get_logger().warning(f'{label}: unreachable ({plan.error_msg})')
-            return False
+            return inf
         raise RuntimeError(f'{label}: planning error {plan.error_code}: {plan.error_msg}')
 
     def run(self):
         points = load_waypoints(self.get_parameter('waypoints_file').value)
-        if self.get_parameter('plan_only').value:
-            self.get_logger().info('Waiting for Nav2 to become active')
+        plan_only = self.get_parameter('plan_only').value
+        strategy = self.get_parameter('route_strategy').value
+        if plan_only and strategy != 'optimized':
             self.wait_for_nav2()
             self.measure_paths(points)
             return
 
-        strategy = self.get_parameter('route_strategy').value
-        points = order_waypoints(points, strategy)
+        points = order_waypoints(points, 'row' if strategy == 'optimized' else strategy)
         timeout = self.get_parameter('goal_timeout_sec').value
-        if not isfinite(timeout) or timeout <= 0.0:
+        if not plan_only and (not isfinite(timeout) or timeout <= 0.0):
             raise ValueError('goal_timeout_sec must be positive and finite')
-        names = ' -> '.join(point['name'] for point in points)
-        self.get_logger().info(f"Route ({strategy}): {names}")
         self.get_logger().info('Waiting for Nav2 to become active')
         self.wait_for_nav2()
+
+        if strategy == 'optimized':
+            distances = self.measure_paths(points)
+            baseline = list(range(len(points)))
+            baseline_length = route_length(baseline, distances)
+            route, length = optimize_route(baseline, distances)
+            baseline_label = f'{baseline_length:.3f} m' if isfinite(baseline_length) else 'unreachable'
+            self.get_logger().info(f'Row baseline: {baseline_label}; optimized: {length:.3f} m')
+            points = [points[index] for index in route]
+
+        names = ' -> '.join(point['name'] for point in points)
+        self.get_logger().info(f'Route ({strategy}): {names}')
+        if plan_only:
+            return
 
         for index, point in enumerate(points, start=1):
             label = f"[{index}/{len(points)}] {point['name']} ({point['row']})"
