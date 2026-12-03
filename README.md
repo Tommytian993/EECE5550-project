@@ -75,3 +75,14 @@ collisions in world coordinates. Regenerate it when the scene changes.
 The original SLAM map remains available as `orchard.yaml`.
 The 2D lidar excludes the ground visual using SDF visibility masks to prevent
 small chassis pitch from creating floor obstacles in the planar costmap.
+
+## Fixed-order patrol
+
+With `navigation.launch.py` running, source the workspace in another terminal and run:
+
+```bash
+ros2 run orchard_sim patrol
+```
+
+The three goals in `patrol_points.yaml` run in file order. A rejected, failed,
+or timed-out goal stops the patrol. Keep RViz goal controls idle during the patrol.

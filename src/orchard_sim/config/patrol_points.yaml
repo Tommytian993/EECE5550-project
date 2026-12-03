@@ -1,0 +1,4 @@
+waypoints:
+  - {name: center_aisle, row: center, x: 4.0, y: 0.5, yaw: 1.57079632679}
+  - {name: north_row_middle, row: north, x: 6.0, y: 3.0, yaw: 0.0}
+  - {name: north_row_end, row: north, x: 8.0, y: 3.0, yaw: 0.0}
