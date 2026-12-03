@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Visit orchard waypoints in YAML order using Nav2."""
+"""Visit orchard waypoints in a selected order using Nav2."""
 
 from math import cos, isfinite, sin
 from pathlib import Path
@@ -38,6 +38,26 @@ def load_waypoints(path):
     return points
 
 
+def order_waypoints(points, strategy):
+    """Order orchard points by file order or by alternating row direction."""
+    if strategy == 'fixed':
+        return points
+    if strategy != 'row':
+        raise ValueError("route_strategy must be 'fixed' or 'row'")
+
+    rows = {}
+    for point in points:
+        rows.setdefault(point['row'], []).append(point)
+
+    ordered = []
+    reverse = False
+    for row_points in rows.values():
+        ordered.extend(sorted(row_points, key=lambda point: point['x'], reverse=reverse))
+        if len(row_points) > 1:
+            reverse = not reverse
+    return ordered
+
+
 class Patrol(Node):
     """Submit the next goal only after the current one succeeds."""
 
@@ -46,6 +66,7 @@ class Patrol(Node):
         default_file = Path(get_package_share_directory('orchard_sim')) / 'config/patrol_points.yaml'
         self.declare_parameter('waypoints_file', str(default_file))
         self.declare_parameter('goal_timeout_sec', 90.0)
+        self.declare_parameter('route_strategy', 'fixed')
         self.navigator = ActionClient(self, NavigateToPose, '/navigate_to_pose')
         self.navigator_state = self.create_client(GetState, '/bt_navigator/get_state')
 
@@ -103,9 +124,13 @@ class Patrol(Node):
 
     def run(self):
         points = load_waypoints(self.get_parameter('waypoints_file').value)
+        strategy = self.get_parameter('route_strategy').value
+        points = order_waypoints(points, strategy)
         timeout = self.get_parameter('goal_timeout_sec').value
         if not isfinite(timeout) or timeout <= 0.0:
             raise ValueError('goal_timeout_sec must be positive and finite')
+        names = ' -> '.join(point['name'] for point in points)
+        self.get_logger().info(f"Route ({strategy}): {names}")
         self.get_logger().info('Waiting for Nav2 to become active')
         self.wait_for_nav2()
 

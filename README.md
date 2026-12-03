@@ -76,7 +76,7 @@ The original SLAM map remains available as `orchard.yaml`.
 The 2D lidar excludes the ground visual using SDF visibility masks to prevent
 small chassis pitch from creating floor obstacles in the planar costmap.
 
-## Fixed-order patrol
+## Patrol
 
 With `navigation.launch.py` running, source the workspace in another terminal and run:
 
@@ -86,3 +86,13 @@ ros2 run orchard_sim patrol
 
 The three goals in `patrol_points.yaml` run in file order. A rejected, failed,
 or timed-out goal stops the patrol. Keep RViz goal controls idle during the patrol.
+
+To group points by row and alternate travel direction:
+
+```bash
+ros2 run orchard_sim patrol --ros-args -p route_strategy:=row
+```
+
+Rows run in the order they first appear in the YAML file. The first row with
+multiple points runs from low to high map `x`, and later rows alternate.
+A row with a single point keeps the next row's direction unchanged.
