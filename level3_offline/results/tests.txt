@@ -1,0 +1,8 @@
+test_map_experiments (__main__.Level3Tests.test_map_experiments) ... ok
+test_path_cells (__main__.Level3Tests.test_path_cells) ... ok
+test_reorder_when_cost_changes (__main__.Level3Tests.test_reorder_when_cost_changes) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.168s
+
+OK

@@ -1,0 +1,4 @@
+method,route,predicted_distance_m,goals_reachable
+initial,center_aisle -> north_row_middle -> north_row_end,9.769848480983491,3
+retain,center_aisle -> north_row_middle -> north_row_end,10.062741699796945,3
+reorder,center_aisle -> north_row_middle -> north_row_end,10.062741699796945,3

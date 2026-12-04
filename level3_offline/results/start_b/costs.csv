@@ -1,0 +1,14 @@
+phase,from,to,distance_m
+before,start,center_aisle,6.207106781186535
+before,start,north_row_middle,5.2426406871192786
+before,start,north_row_end,3.8284271247461863
+before,center_aisle,north_row_middle,3.5627416997969483
+before,center_aisle,north_row_end,5.035533905932731
+before,north_row_middle,center_aisle,3.5627416997969497
+before,north_row_middle,north_row_end,2.000000000000001
+before,north_row_end,center_aisle,5.035533905932731
+before,north_row_end,north_row_middle,2.000000000000001
+after,start,north_row_middle,2.000000000000001
+after,start,center_aisle,5.855634918610394
+after,north_row_middle,center_aisle,3.8556349186104004
+after,center_aisle,north_row_middle,3.855634918610401
