@@ -151,3 +151,46 @@ GZ_PARTITION=orchard_level3 ros2 run ros_gz_sim create -world orchard \
 
 The box enters the lidar scan and the costmaps. Watch the robot detour in
 Gazebo and look for the action result. Restart the simulation to repeat.
+
+## Level 3 patrol recovery
+
+Enable task replanning during a drive with:
+
+```bash
+ros2 run orchard_sim patrol --ros-args -p replan_on_failure:=true
+```
+
+After an aborted goal or a confirmed timeout cancellation, the patrol skips
+that waypoint for the rest of this run and replans the remaining points from
+the current pose. If no complete route is available, it can visit a reachable
+point and check the remaining points again. If nothing is reachable, it stops.
+The JSONL record lists skipped points, unreachable points and replanned routes.
+An incomplete patrol is recorded as `partial` and exits with a nonzero status.
+
+To reproduce the blocked-waypoint test, start a fresh simulation with
+`gz_partition:=orchard_level3`, then use this patrol command:
+
+```bash
+ros2 run orchard_sim patrol --ros-args -p replan_on_failure:=true \
+  -p waypoints_file:="$(ros2 pkg prefix --share orchard_sim)/config/level3_replan_points.yaml" \
+  -p goal_timeout_sec:=70.0
+```
+
+In a third sourced terminal, set the model path before starting the patrol:
+
+```bash
+box="$(ros2 pkg prefix --share orchard_sim)/models/obstacle_0/model.sdf"
+```
+
+When the patrol prints `entry ... SUCCEEDED`, spawn the box using the
+Gazebo service:
+
+```bash
+GZ_PARTITION=orchard_level3 gz service -s /world/orchard/create \
+  --reqtype gz.msgs.EntityFactory --reptype gz.msgs.Boolean --timeout 5000 \
+  --req "sdf_filename: \"$box\" name: \"level3_blocker\" pose: {position: {x: 2.7 z: 0.5} orientation: {w: 1}}"
+```
+
+The second waypoint is inside the box, near the face seen by the lidar.
+For a baseline comparison, restart the simulation and use the same target
+file and box position with `replan_on_failure:=false`.

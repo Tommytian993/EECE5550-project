@@ -84,6 +84,14 @@ def nearest_neighbor(baseline, distances):
     return route
 
 
+class NoCompleteRoute(RuntimeError):
+    """The route strategies could not connect every requested waypoint."""
+
+
+class WaypointFailed(RuntimeError):
+    """Nav2 stopped or aborted an accepted motion goal."""
+
+
 def optimize_route(baseline, distances):
     """Improve an open route by reversing waypoint segments."""
     nearest = nearest_neighbor(baseline, distances)
@@ -93,7 +101,7 @@ def optimize_route(baseline, distances):
         best = nearest
         length = route_length(best, distances)
     if not isfinite(length):
-        raise RuntimeError('No complete route found by nearest neighbor or row order')
+        raise NoCompleteRoute('No complete route found by nearest neighbor or row order')
 
     while True:
         improved = best
@@ -167,7 +175,7 @@ class PatrolOdometry:
 
 
 class Patrol(Node):
-    """Submit the next goal only after the current one succeeds."""
+    """Execute a patrol route by sending one Nav2 goal at a time."""
 
     def __init__(self):
         super().__init__('orchard_patrol')
@@ -176,6 +184,7 @@ class Patrol(Node):
         self.declare_parameter('goal_timeout_sec', 90.0)
         self.declare_parameter('route_strategy', 'fixed')
         self.declare_parameter('plan_only', False)
+        self.declare_parameter('replan_on_failure', False)
         default_results = Path.home() / '.ros/orchard_patrol/results.jsonl'
         self.declare_parameter('results_file', str(default_results))
         self.navigator = ActionClient(self, NavigateToPose, '/navigate_to_pose')
@@ -219,14 +228,21 @@ class Patrol(Node):
             raise
         if not result.done():
             self.cancel_goal(handle)
-            raise RuntimeError(f'Goal timed out after {timeout:g} seconds')
+            rclpy.spin_until_future_complete(self, result, timeout_sec=5.0)
+            if not result.done():
+                raise RuntimeError('Timed-out goal did not reach a terminal state')
+            if result.result().status == GoalStatus.STATUS_CANCELED:
+                raise WaypointFailed(f'Goal timed out after {timeout:g} seconds')
 
         response = result.result()
         if response.status != GoalStatus.STATUS_SUCCEEDED:
-            raise RuntimeError(
+            reason = (
                 f'Nav2 status {response.status}, error {response.result.error_code}: '
                 f'{response.result.error_msg}'
             )
+            if response.status == GoalStatus.STATUS_ABORTED:
+                raise WaypointFailed(reason)
+            raise RuntimeError(reason)
 
     def measure_paths(self, points):
         """Query directed paths without sending any motion goals."""
@@ -327,6 +343,7 @@ class Patrol(Node):
             'waypoints_file': self.get_parameter('waypoints_file').value,
             'planned_distance_m': planned_distance,
             'planning_wall_s': planning_wall_s,
+            'replan_on_failure': self.get_parameter('replan_on_failure').value,
         })
 
     def execute_route(self, points, timeout, record):
@@ -346,27 +363,74 @@ class Patrol(Node):
                 self.drive_and_record(points, timeout, record, odometry, output)
         finally:
             self.destroy_subscription(subscription)
+        if record['status'] == 'partial':
+            raise RuntimeError(
+                f"Patrol partial: {record['completed_count']}/{len(points)} waypoints reached"
+            )
         self.get_logger().info(f'Patrol complete: {len(points)} waypoints reached')
+
+    def replan_remaining(self, pending):
+        """Return a full reordered route or a single reachable next waypoint."""
+        distances = self.measure_paths(pending)
+        indices = list(range(len(pending)))
+        try:
+            order, _ = optimize_route(indices, distances)
+        except NoCompleteRoute:
+            first = min(indices, key=lambda index: distances[None, index])
+            if not isfinite(distances[None, first]):
+                return [], pending
+            return [pending[first]], [point for index, point in enumerate(pending) if index != first]
+        return [pending[index] for index in order], []
 
     def drive_and_record(self, points, timeout, record, odometry, output):
         record['started_at'] = datetime.now(timezone.utc).isoformat()
         start = monotonic()
         completed = []
+        failed = []
+        unavailable = []
+        replans = []
+        pending = list(points)
+        deferred = []
+        replan = False
+        attempts = 0
         status = 'interrupted'
         active = None
         try:
-            for index, point in enumerate(points, start=1):
+            while pending or deferred:
+                if replan or not pending:
+                    remaining = pending + deferred
+                    self.get_logger().info('Replanning unfinished waypoints from current robot pose')
+                    pending, deferred = self.replan_remaining(remaining)
+                    names = [point['name'] for point in pending]
+                    replans.append(names)
+                    if not pending:
+                        unavailable = [point['name'] for point in deferred]
+                        self.get_logger().warning(f'No reachable remaining waypoint: {unavailable}')
+                        break
+                    self.get_logger().info('Updated route: ' + ' -> '.join(names))
+                    replan = False
+
+                point = pending.pop(0)
+                attempts += 1
                 active = point['name']
-                label = f"[{index}/{len(points)}] {active} ({point['row']})"
+                label = f"[{attempts}/{len(points)}] {active} ({point['row']})"
                 self.get_logger().info(f"{label}: going to ({point['x']}, {point['y']})")
                 try:
                     self.visit(point, timeout)
+                except WaypointFailed as error:
+                    if not record['replan_on_failure']:
+                        raise RuntimeError(f'{label}: {error}') from error
+                    failed.append({'waypoint': active, 'reason': str(error)})
+                    self.get_logger().warning(f'{label}: skipped for this run ({error})')
+                    active = None
+                    replan = True
+                    continue
                 except RuntimeError as error:
                     raise RuntimeError(f'{label}: {error}') from error
                 completed.append(active)
                 self.get_logger().info(f'{label}: SUCCEEDED')
-            active = None
-            status = 'succeeded'
+                active = None
+            status = 'partial' if failed or unavailable else 'succeeded'
         except Exception as error:
             status = 'failed'
             record['error'] = str(error)
@@ -377,6 +441,9 @@ class Patrol(Node):
                 status=status,
                 completed_waypoints=completed,
                 completed_count=len(completed),
+                failed_waypoints=failed,
+                unreachable_waypoints=unavailable,
+                replanned_routes=replans,
                 total_waypoints=len(points),
                 unfinished_waypoint=active,
                 execution_wall_s=monotonic() - start,
