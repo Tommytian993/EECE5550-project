@@ -124,3 +124,30 @@ from `/odom`, and elapsed simulation and wall time. Execution timing starts
 with the first goal. Route selection time for the optimized strategy is saved
 separately. Use `-p results_file:=/path/to/results.jsonl` to select a file.
 For a comparison, start each strategy from the same simulated pose.
+
+## Level 3 obstacle demo
+
+Start a fresh simulation with a named Gazebo partition:
+
+```bash
+env -u GTK_PATH ros2 launch orchard_sim navigation.launch.py rviz:=false gz_partition:=orchard_level3
+```
+
+After Nav2 is active, send a goal along the center aisle in another sourced
+terminal:
+
+```bash
+ros2 action send_goal /navigate_to_pose nav2_msgs/action/NavigateToPose \
+  '{pose: {header: {frame_id: map}, pose: {position: {x: 6.0, y: 0.0}, orientation: {w: 1.0}}}}'
+```
+
+While the robot is still near the start, run this in a third sourced terminal:
+
+```bash
+GZ_PARTITION=orchard_level3 ros2 run ros_gz_sim create -world orchard \
+  -file "$(ros2 pkg prefix --share orchard_sim)/models/obstacle_0/model.sdf" \
+  -name level3_blocker -x 2.7 -y 0 -z 0.5
+```
+
+The box enters the lidar scan and the costmaps. Watch the robot detour in
+Gazebo and look for the action result. Restart the simulation to repeat.
